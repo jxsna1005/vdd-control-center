@@ -1,23 +1,35 @@
 # ============================================================
 # VDD uninstall helper  (English only - avoids PowerShell 5.1 encoding issues)
-# Modes:
-#   scan  - list the system components that WOULD be removed (no elevation, no changes)
-#   clean - remove scheduled tasks only (keep the driver installed)
-#   full  - remove scheduled tasks + MttVDD driver package + virtual display device
 #
-# Notes:
-#   - Program files are removed separately by the GUI (safe file-by-file list).
-#   - Driver detection matches the INF file NAME / provider, never by oem number,
-#     so other virtual-display software (e.g. UU remote GameViewer) is never touched.
-#   - All output goes to -LogPath so the GUI can poll it.
+# Modes:
+#   scan - list system components that are installed (no elevation, no changes)
+#   run  - remove ONLY the components selected by the Do* switches
+#
+# Switches (run mode): 1 = remove, 0 = leave alone
+#   -DoTasks   scheduled tasks VDD_Enable / VDD_Disable
+#   -DoDevice  virtual display device ROOT\DISPLAY\0001
+#   -DoDriver  MikeTheTech MttVdd driver package
+#   Program files are always removed by the GUI itself (safe file-by-file list).
+#
+# Progress is written line-by-line to -LogPath so the GUI can show it live:
+#   RUN|<text>                     started
+#   STEP|<id>|<state>|<detail>     one operation finished (state = OK|SKIP|FAIL)
+#   DONE|OK|<text>                 all finished
+#   DONE|FAIL|<text>               something failed
+#
+# Driver detection matches INF file NAME / provider, never a hardcoded oem number,
+# so other software (e.g. UU remote GameViewer) is never touched.
 # ============================================================
 
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("scan", "clean", "full")]
+    [ValidateSet("scan", "run")]
     [string]$Mode,
 
-    [string]$LogPath = ""
+    [string]$LogPath = "",
+    [string]$DoTasks = "1",
+    [string]$DoDevice = "1",
+    [string]$DoDriver = "1"
 )
 
 function Test-Admin {
@@ -30,32 +42,32 @@ if (-not $LogPath) {
     $LogPath = Join-Path $env:TEMP "vdd_uninstall_result.txt"
 }
 
-# "scan" needs no admin; "clean"/"full" self-elevate via UAC.
-if ($Mode -ne "scan" -and -not (Test-Admin)) {
-    $argLine = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Mode $Mode -LogPath `"$LogPath`""
+# "run" self-elevates via UAC; "scan" needs no admin.
+if ($Mode -eq "run" -and -not (Test-Admin)) {
+    $argLine = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Mode run -LogPath `"$LogPath`" -DoTasks $DoTasks -DoDevice $DoDevice -DoDriver $DoDriver"
     try {
         Start-Process powershell.exe -Verb RunAs -ArgumentList $argLine -ErrorAction Stop | Out-Null
     } catch {
-        # UAC declined - elevated instance will not run.
+        # UAC declined - elevated instance will not run; GUI will time out and report.
     }
     exit 0
 }
 
-function W([string]$m) {
-    "$(Get-Date -Format HH:mm:ss) $m" | Out-File -FilePath $LogPath -Append -Encoding utf8
+# Append one structured line (UTF-8) so the GUI can follow progress live.
+function L([string]$line) {
+    try {
+        $line | Out-File -FilePath $LogPath -Append -Encoding utf8
+    } catch {
+    }
 }
 
-# Find driver packages that belong to MikeTheTech's Virtual Display Driver.
-# We look for the invariant INF file name "MttVDD.inf" (or provider MikeTheTech)
-# inside each pnputil block, then extract that block's oemNN.inf published name.
-# This is language-independent and never matches another vendor's driver.
 function Get-MttDrivers {
     $oems = @()
     try {
         $enum = pnputil /enum-drivers 2>&1 | Out-String
         $blocks = $enum -split '\r?\n\s*\r?\n'
         foreach ($b in $blocks) {
-            $isMtt = ($b -match '(?i)MttVDD\.inf') -or ($b -match '(?i)MikeTheTech')
+            $isMtt = ($b -match '(?i)MttVdd\.inf') -or ($b -match '(?i)MikeTheTech')
             if ($isMtt -and $b -match '(?i)oem\d+\.inf') {
                 $oems += $Matches[0]
             }
@@ -66,8 +78,6 @@ function Get-MttDrivers {
 }
 
 function Task-Exists([string]$n) {
-    # Use the PowerShell cmdlet (not schtasks.exe) so it works in restricted
-    # environments and never spews native-command errors to the console.
     try {
         return [bool](Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue)
     } catch {
@@ -96,49 +106,98 @@ if ($Mode -eq "scan") {
     exit 0
 }
 
-# ---------------- clean / full ----------------
-"START" | Out-File -FilePath $LogPath -Encoding utf8
+# ---------------- run ----------------
+try { Remove-Item -LiteralPath $LogPath -Force -ErrorAction SilentlyContinue } catch {}
+L "RUN|Uninstall started (elevated)"
 
-foreach ($t in @("VDD_Enable", "VDD_Disable")) {
-    if (Task-Exists $t) {
-        try {
-            Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction Stop
-            W "TASK:$t:removed"
-        } catch {
-            W "TASK:$t:failed: $($_.Exception.Message)"
+$failed = 0
+
+# 1) scheduled tasks
+if ($DoTasks -eq "1") {
+    foreach ($t in @("VDD_Enable", "VDD_Disable")) {
+        if (-not (Task-Exists $t)) {
+            L "STEP|task|SKIP|$t (not found)"
+            continue
         }
-    } else {
-        W "TASK:$t:absent"
+        try {
+            Disable-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue | Out-Null
+            Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction Stop
+            L "STEP|task|OK|$t"
+        } catch {
+            $failed++
+            L "STEP|task|FAIL|$t ($($_.Exception.Message))"
+        }
     }
 }
 
-if ($Mode -eq "full") {
+# 2) virtual display device
+if ($DoDevice -eq "1") {
+    $dev = Get-VddDevice
+    if (-not $dev) {
+        L "STEP|device|SKIP|ROOT\DISPLAY\0001 (not found)"
+    } else {
+        try {
+            Disable-PnpDevice -InstanceId 'ROOT\DISPLAY\0001' -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
+            Start-Sleep -Milliseconds 400
+            Remove-PnpDevice -InstanceId 'ROOT\DISPLAY\0001' -Confirm:$false -ErrorAction Stop
+            L "STEP|device|OK|ROOT\DISPLAY\0001"
+        } catch {
+            $failed++
+            L "STEP|device|FAIL|ROOT\DISPLAY\0001 ($($_.Exception.Message))"
+        }
+    }
+}
+
+# 2b) leftover scripts in C:\VirtualDisplayDriver
+if ($DoDevice -eq "1") {
+    try {
+        $vddDir = "C:\VirtualDisplayDriver"
+        if (Test-Path -LiteralPath $vddDir) {
+            $leftovers = Get-ChildItem -LiteralPath $vddDir -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match '(?i)\.(ps1|bat|inf|cat|sys)$' }
+            foreach ($f in $leftovers) {
+                try {
+                    Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
+                    L "STEP|vddfile|OK|$([System.IO.Path]::GetFileName($f.FullName))"
+                } catch {
+                    L "STEP|vddfile|SKIP|$([System.IO.Path]::GetFileName($f.FullName)) (in use)"
+                }
+            }
+        }
+    } catch {
+    }
+}
+
+# 3) MttVdd driver package
+if ($DoDriver -eq "1") {
     $oems = Get-MttDrivers
     if ($oems.Count -eq 0) {
-        W "DRIVER:none:absent"
+        L "STEP|driver|SKIP|MttVdd driver (not found)"
     } else {
         foreach ($o in $oems) {
-            $r = pnputil /delete-driver $o /uninstall /force 2>&1 | Out-String
-            if ($r -match '(?i)success|deleted|removed') {
-                W "DRIVER:$o:removed"
-            } else {
-                W "DRIVER:$o:check: $($r.Trim())"
+            try {
+                pnputil /delete-driver $o /uninstall /force 2>&1 | Out-Null
+                if ($LASTEXITCODE -eq 0) {
+                    L "STEP|driver|OK|$o"
+                } else {
+                    pnputil /delete-driver $o /force 2>&1 | Out-Null
+                    if ($LASTEXITCODE -eq 0) {
+                        L "STEP|driver|OK|$o (from store)"
+                    } else {
+                        $failed++
+                        L "STEP|driver|FAIL|$o"
+                    }
+                }
+            } catch {
+                $failed++
+                L "STEP|driver|FAIL|$o ($($_.Exception.Message))"
             }
         }
     }
-
-    $dev = Get-VddDevice
-    if ($dev) {
-        try {
-            Disable-PnpDevice -InstanceId 'ROOT\DISPLAY\0001' -Confirm:$false -ErrorAction SilentlyContinue
-            Remove-PnpDevice -InstanceId 'ROOT\DISPLAY\0001' -Confirm:$false -ErrorAction Stop
-            W "DEVICE:ROOT\DISPLAY\0001:removed"
-        } catch {
-            W "DEVICE:ROOT\DISPLAY\0001:failed: $($_.Exception.Message)"
-        }
-    } else {
-        W "DEVICE:ROOT\DISPLAY\0001:absent"
-    }
 }
 
-W "DONE:OK:mode=$Mode"
+if ($failed -eq 0) {
+    L "DONE|OK|System components removed"
+} else {
+    L "DONE|FAIL|$failed item(s) could not be removed"
+}

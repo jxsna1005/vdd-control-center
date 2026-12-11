@@ -7,6 +7,7 @@ VDD 虚拟屏控制中心 v2.0
   1) 按 Windows 版本挑选并下载/安装合适的虚拟显示驱动
   2) 开关虚拟屏 + 设定分辨率/刷新率
   3) 打开虚拟屏监视器（实时画面，可放大/缩小/最小化/全屏/置顶）
+  4) 分档卸载：仅清理计划任务 / 连同 MttVDD 驱动彻底移除（强制二级确认）
 
 设计要点（来自实测）：
   - 驱动命名管道 \\.\pipe\MTTVirtualDisplayPipe 只有 SETDISPLAYCOUNT / RELOAD_DRIVER，
@@ -46,6 +47,61 @@ else:
 
 IS_WIN = sys.platform == "win32"
 CREATE_NO_WINDOW = 0x08000000 if IS_WIN else 0
+
+# ---------- 单实例锁：防止重复双击开出多个 exe ----------
+_SINGLE_MUTEX = None
+
+
+def acquire_single_instance():
+    """返回 True=本进程是唯一实例；False=已有实例在运行。"""
+    global _SINGLE_MUTEX
+    if not IS_WIN:
+        return True
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateMutexW.restype = wintypes.HANDLE
+        k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+        h = k32.CreateMutexW(None, True, "Local\\VDDControlCenter_6E4A9C2F")
+        if not h:
+            return True
+        _SINGLE_MUTEX = h          # 持有句柄，防止被 GC 关闭
+        return ctypes.get_last_error() != 183   # ERROR_ALREADY_EXISTS
+    except Exception:
+        return True
+
+
+def focus_existing_instance():
+    """已有实例时，把它的主窗口切到前台，给用户明确反馈。"""
+    if not IS_WIN:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+        proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        found = []
+
+        def cb(hwnd, _lparam):
+            if not u32.IsWindowVisible(hwnd):
+                return True
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u32.GetWindowTextW(hwnd, buf, n + 1)
+            if "VDD 虚拟屏控制中心" in buf.value:
+                found.append(hwnd)
+                return False
+            return True
+
+        u32.EnumWindows(proto(cb), 0)
+        if found:
+            u32.ShowWindow(found[0], 9)   # SW_RESTORE
+            u32.SetForegroundWindow(found[0])
+    except Exception:
+        pass
 
 PIPE = "MTTVirtualDisplayPipe"
 DEV_ID = r"ROOT\DISPLAY\0001"
@@ -184,6 +240,59 @@ def parse_status():
     dm = re.search(r"DRV=([\d.]+)", out)
     st["drvver"] = dm.group(1) if dm else "未安装"
     return st
+
+
+def system_snapshot():
+    """一次 PowerShell 调用拿到全部状态，避免启动时连开 5 个 ps 进程造成卡顿。
+
+    返回 dict，字段与 parse_status() 兼容，额外含 build/disp。
+    """
+    script = r'''
+$ErrorActionPreference = 'SilentlyContinue'
+$cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+"BUILD=$($cv.CurrentBuild)"
+"DISP=$($cv.DisplayVersion)"
+$dev = Get-PnpDevice -InstanceId 'ROOT\DISPLAY\0001' -ErrorAction SilentlyContinue
+if ($dev) { "DEV=$($dev.Status)|$($dev.Problem)" } else { "DEV=NOT_FOUND|-" }
+Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorBasicDisplayParams -ErrorAction SilentlyContinue | ForEach-Object {
+  $n = ($_.InstanceName -split '\\')[1]
+  "MON=$n|$($_.Active)"
+}
+$drv = Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue | Where-Object { $_.DeviceName -match 'Virtual Display' } | Select-Object -First 1
+if ($drv) { "DRV=$($drv.DriverVersion)" }
+'''
+    out = ps(script, timeout=30)
+    build, disp = 0, ""
+    dev_s, problem = "NOT_FOUND", "-"
+    mons, drvver = [], "未安装"
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("BUILD="):
+            m = re.search(r"(\d{4,5})", line[6:]); build = int(m.group(1)) if m else 0
+        elif line.startswith("DISP="):
+            disp = line[5:].strip()
+        elif line.startswith("DEV="):
+            m = re.search(r"DEV=(\w+)\|(\w+)", line)
+            if m: dev_s, problem = m.group(1), m.group(2)
+        elif line.startswith("MON="):
+            m = re.search(r"MON=(.+?)\|(True|False)", line)
+            if m: mons.append((m.group(1), m.group(2) == "True"))
+        elif line.startswith("DRV="):
+            drvver = re.search(r"DRV=([\d.]+)", line).group(1) if re.search(r"DRV=([\d.]+)", line) else drvver
+    try:
+        txt = open(XML_PATH, encoding="utf-8", errors="ignore").read()
+        cm = re.search(r"<count>(\d+)</count>", txt)
+        count = cm.group(1) if cm else "?"
+        res = re.findall(r"<width>(\d+)</width>\s*<height>(\d+)</height>", txt)
+        resolutions = ["%sx%s" % r for r in res]
+    except Exception:
+        count, resolutions = "?", []
+    return {
+        "build": build, "disp": disp,
+        "device": dev_s, "problem": problem, "monitors": mons,
+        "virtual_active": any(("MTT" in n.upper() or "VDD" in n.upper()) and a for n, a in mons),
+        "count": count, "resolutions": resolutions, "drvver": drvver,
+    }
 
 
 def status_text(st):
@@ -889,13 +998,75 @@ class App:
         self.root.geometry("920x680")
         self.root.minsize(780, 560)
 
-        self.build, self.disp = windows_build()
+        # 先用快速默认值渲染 UI，系统状态放到后台线程读，避免启动卡住
+        self.build, self.disp = 0, "检测中…"
         self.monitor_win = None
         self.log = None
+        self._snap = None
+        self._busy = set()          # 正在执行中的按钮命令，防重复点击
 
         self._style()
         self._build_ui()
-        self.refresh_status()
+        # 后台读取一次系统快照（单次 PowerShell），读完再回填 UI
+        threading.Thread(target=self._load_snapshot, daemon=True).start()
+
+    def _guard(self, key, fn):
+        """包装按钮命令：同一 key 在执行期间重复点击会被忽略。"""
+        def wrapped(*a, **kw):
+            if key in self._busy:
+                debug("忽略重复点击: " + key)
+                return
+            self._busy.add(key)
+            try:
+                return fn(*a, **kw)
+            finally:
+                # 有异步工作者会自行清理；这里只兜底同步异常
+                pass
+        return wrapped
+
+    def _unguard(self, key):
+        self._busy.discard(key)
+
+    def _async_cmd(self, key, worker):
+        """后台执行耗时命令：防重复点击 + 结束自动解锁。worker 在后台线程运行。"""
+        if key in self._busy:
+            debug("忽略重复点击: " + key)
+            return
+        self._busy.add(key)
+
+        def run():
+            try:
+                worker()
+            except Exception as e:
+                debug("命令异常 %s: %s" % (key, e))
+            finally:
+                self.root.after(0, lambda: self._unguard(key))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _load_snapshot(self):
+        snap = system_snapshot()
+        self._snap = snap
+        def apply():
+            self.build, self.disp = snap["build"], snap["disp"]
+            rec = recommend_version(self.build)
+            # 回填驱动页的检测信息与推荐版本
+            if hasattr(self, "lbl_build"):
+                self.lbl_build.config(
+                    text="Windows: build %s  (%s)   ·   推荐驱动: %s" %
+                         (self.build or "?", self.disp, rec))
+            if hasattr(self, "ver"):
+                self.ver.set(rec)
+                self._update_driver_note()
+            if hasattr(self, "res_combo"):
+                presets = ["1920x1080", "2560x1440", "1366x768", "1280x720", "3840x2160", "800x600"]
+                for r in snap.get("resolutions", []):
+                    if r not in presets:
+                        presets.insert(0, r)
+                self.res_combo["values"] = presets
+                if not self.res.get():
+                    self.res.set(presets[0])
+            self.status_var.set(status_text(snap))
+        self.root.after(0, apply)
 
     def _style(self):
         st = ttk.Style()
@@ -932,13 +1103,16 @@ class App:
         self.tab_driver = ttk.Frame(nb, padding=14)
         self.tab_screen = ttk.Frame(nb, padding=14)
         self.tab_monitor = ttk.Frame(nb, padding=14)
+        self.tab_uninstall = ttk.Frame(nb, padding=14)
         nb.add(self.tab_driver, text="  ① 驱动管理  ")
         nb.add(self.tab_screen, text="  ② 虚拟屏控制  ")
         nb.add(self.tab_monitor, text="  ③ 监视器  ")
+        nb.add(self.tab_uninstall, text="  ④ 卸载  ")
 
         self._build_driver_tab()
         self._build_screen_tab()
         self._build_monitor_tab()
+        self._build_uninstall_tab()
 
     # ---------- Tab 1: 驱动管理 ----------
     def _build_driver_tab(self):
@@ -946,11 +1120,13 @@ class App:
         info = ttk.LabelFrame(p, text=" 系统检测 ", padding=12)
         info.pack(fill="x", pady=(0, 10))
         rec = recommend_version(self.build)
-        ttk.Label(info, text="Windows: build %s  (%s)" % (self.build or "?", self.disp or "?"),
-                  font=("Microsoft YaHei", 10)).pack(anchor="w")
+        self.lbl_build = ttk.Label(info,
+                  text="Windows: build %s  (%s)   ·   推荐驱动: %s" %
+                       (self.build or "?", self.disp, rec),
+                  font=("Microsoft YaHei", 10))
+        self.lbl_build.pack(anchor="w")
         ttk.Label(info, text="IddCx 对应关系: Win10 22H2→1.5 ｜ Win11 22H2→1.9 ｜ 24H2→1.11",
                   font=("Microsoft YaHei", 9), foreground="#777").pack(anchor="w", pady=(2, 0))
-        ttk.Label(info, text="推荐驱动: %s" % rec, style="H.TLabel").pack(anchor="w", pady=(8, 0))
 
         sel = ttk.LabelFrame(p, text=" 选择并安装驱动 ", padding=12)
         sel.pack(fill="x", pady=(0, 10))
@@ -969,9 +1145,9 @@ class App:
 
         btns = ttk.Frame(sel)
         btns.pack(fill="x", pady=(12, 0))
-        ttk.Button(btns, text="↓ 下载驱动到项目目录", command=self.download_driver,
+        ttk.Button(btns, text="↓ 下载驱动到项目目录", command=self._guard("download", self.download_driver),
                    style="Go.TButton").pack(side="left")
-        ttk.Button(btns, text="⚙ 安装所选驱动", command=self.install_driver).pack(side="left", padx=8)
+        ttk.Button(btns, text="⚙ 安装所选驱动", command=self._guard("install", self.install_driver)).pack(side="left", padx=8)
         ttk.Button(btns, text="打开设备管理器", command=self.open_devmgr).pack(side="left", padx=8)
 
         guide = ttk.LabelFrame(p, text=" 安装说明（重要） ", padding=12)
@@ -1074,21 +1250,22 @@ class App:
         row2 = ttk.Frame(rs)
         row2.pack(fill="x")
         ttk.Label(row2, text="分辨率:").pack(side="left")
-        st0 = parse_status()
+        st0 = self._snap or {}
         presets = ["1920x1080", "2560x1440", "1366x768", "1280x720", "3840x2160", "800x600"]
         for r in st0.get("resolutions", []):
             if r not in presets:
                 presets.insert(0, r)
         self.res = tk.StringVar(value=presets[0])
-        ttk.Combobox(row2, textvariable=self.res, values=presets, width=14).pack(side="left", padx=6)
+        self.res_combo = ttk.Combobox(row2, textvariable=self.res, values=presets, width=14)
+        self.res_combo.pack(side="left", padx=6)
         ttk.Label(row2, text="刷新率:").pack(side="left", padx=(12, 0))
         self.rate = tk.StringVar(value="60")
         ttk.Combobox(row2, textvariable=self.rate,
                      values=["30", "60", "90", "120", "144", "165", "244"],
                      width=8, state="readonly").pack(side="left", padx=6)
-        ttk.Button(row2, text="应用分辨率", command=self.apply_resolution,
+        ttk.Button(row2, text="应用分辨率", command=self._guard("resolution", self.apply_resolution),
                    style="Go.TButton").pack(side="left", padx=(12, 0))
-        ttk.Button(row2, text="恢复默认列表", command=self.restore_resolutions).pack(side="left", padx=8)
+        ttk.Button(row2, text="恢复默认列表", command=self._guard("restore_res", self.restore_resolutions)).pack(side="left", padx=8)
 
         tip = ttk.LabelFrame(p, text=" 操作提示 ", padding=14)
         tip.pack(fill="both", expand=True)
@@ -1102,37 +1279,37 @@ class App:
         def work():
             ok, msg = run_admin("enable")
             if not ok:
-                messagebox.showerror("启用设备失败", msg)
+                self.root.after(0, lambda: messagebox.showerror("启用设备失败", msg, parent=self.root))
                 return
             time.sleep(1)
             sok, _ = pipe_send("SETDISPLAYCOUNT 1")
             time.sleep(2)
             self.root.after(0, lambda: (
                 messagebox.showinfo("已开启", "虚拟屏已唤醒。\n管道命令: %s\n请在“设置 → 系统 → 屏幕”确认新屏幕。" %
-                                    ("成功" if sok else "未确认")),
+                                    ("成功" if sok else "未确认"), parent=self.root),
                 self.refresh_status()))
-        threading.Thread(target=work, daemon=True).start()
+        self._async_cmd("wake", work)
 
     def sleep_screen(self):
         def work():
             ok, msg = run_admin("disable")
             self.root.after(0, lambda: (
                 messagebox.showinfo("已关闭" if ok else "关闭失败",
-                                    "虚拟屏已禁用。" if ok else msg),
+                                    "虚拟屏已禁用。" if ok else msg, parent=self.root),
                 self.refresh_status()))
-        threading.Thread(target=work, daemon=True).start()
+        self._async_cmd("sleep", work)
 
     def enable_device(self):
         def work():
             ok, msg = run_admin("enable")
-            self.root.after(0, lambda: (messagebox.showinfo("结果", msg), self.refresh_status()))
-        threading.Thread(target=work, daemon=True).start()
+            self.root.after(0, lambda: (messagebox.showinfo("结果", msg, parent=self.root), self.refresh_status()))
+        self._async_cmd("enable_dev", work)
 
     def disable_device(self):
         def work():
             ok, msg = run_admin("disable")
-            self.root.after(0, lambda: (messagebox.showinfo("结果", msg), self.refresh_status()))
-        threading.Thread(target=work, daemon=True).start()
+            self.root.after(0, lambda: (messagebox.showinfo("结果", msg, parent=self.root), self.refresh_status()))
+        self._async_cmd("disable_dev", work)
 
     def apply_resolution(self):
         wh = self.res.get().strip()
@@ -1228,13 +1405,300 @@ class App:
             return
         self.monitor_win = MonitorWindow(self.root)
 
+    # ---------- Tab 4: 卸载（交互式向导） ----------
+    def _build_uninstall_tab(self):
+        p = self.tab_uninstall
+        ttk.Label(p, text="卸载向导：先点“扫描”，再勾选想清理的项目，最后执行。每一步都会显示进度，不会黑盒操作。",
+                  font=("Microsoft YaHei", 10), wraplength=850).pack(anchor="w", pady=(0, 10))
+
+        # ① 扫描 + 分项勾选
+        sel = ttk.LabelFrame(p, text=" ① 扫描并勾选要清理的项目 ", padding=12)
+        sel.pack(fill="x", pady=(0, 8))
+        top = ttk.Frame(sel); top.pack(fill="x")
+        ttk.Button(top, text="🔍 扫描系统", command=self._guard("un_scan", self._scan_uninstall)).pack(side="left")
+        self.un_scan_var = tk.StringVar(value="尚未扫描 —— 点左上角“扫描系统”查看检测结果。")
+        ttk.Label(top, textvariable=self.un_scan_var, font=("Microsoft YaHei", 9),
+                  foreground="#666", wraplength=680).pack(side="left", padx=12)
+
+        self.un_do_tasks = tk.BooleanVar(value=True)
+        self.un_do_device = tk.BooleanVar(value=True)
+        self.un_do_driver = tk.BooleanVar(value=True)
+        self.un_do_files = tk.BooleanVar(value=True)
+        cbframe = ttk.Frame(sel); cbframe.pack(fill="x", pady=(10, 2))
+        self.cb_tasks = ttk.Checkbutton(cbframe, text="计划任务（VDD_Enable / VDD_Disable）",
+                                        variable=self.un_do_tasks)
+        self.cb_tasks.pack(anchor="w", pady=2)
+        self.cb_device = ttk.Checkbutton(cbframe, text="虚拟屏设备（ROOT\\DISPLAY\\0001）",
+                                         variable=self.un_do_device)
+        self.cb_device.pack(anchor="w", pady=2)
+        self.cb_driver = ttk.Checkbutton(cbframe, text="MttVDD 系统驱动（仅 MikeTheTech，不碰其他软件）",
+                                         variable=self.un_do_driver)
+        self.cb_driver.pack(anchor="w", pady=2)
+        self.cb_files = ttk.Checkbutton(cbframe, text="本程序文件（exe / 脚本 / 文档，按清单逐个删）",
+                                        variable=self.un_do_files)
+        self.cb_files.pack(anchor="w", pady=2)
+
+        warn = ttk.Label(p, text=(
+            "提示：只取消勾选你确实想保留的项。删除驱动后虚拟屏会消失，以后要用需重新安装；"
+            "程序文件严格按清单删除，不会清空你放 exe 的文件夹。"),
+            justify="left", font=("Microsoft YaHei", 9), foreground="#a33", wraplength=850)
+        warn.pack(anchor="w", pady=(4, 8))
+
+        # ② 执行 + 实时日志
+        exe = ttk.LabelFrame(p, text=" ② 执行卸载（实时进度） ", padding=12)
+        exe.pack(fill="both", expand=True)
+        bar = ttk.Frame(exe); bar.pack(fill="x", pady=(0, 8))
+        self.un_run_btn = ttk.Button(bar, text="⚠ 按勾选执行卸载", command=self._guard("un_run", self._do_uninstall),
+                                     style="Go.TButton")
+        self.un_run_btn.pack(side="left")
+        self.un_progress = ttk.Progressbar(bar, mode="determinate", maximum=100, length=220)
+        self.un_progress.pack(side="left", padx=12)
+        self.un_status = tk.StringVar(value="等待执行…")
+        ttk.Label(bar, textvariable=self.un_status, font=("Microsoft YaHei", 9),
+                  foreground="#555").pack(side="left")
+
+        logframe = ttk.Frame(exe); logframe.pack(fill="both", expand=True)
+        self.un_log = tk.Text(logframe, height=9, wrap="word", font=("Consolas", 9),
+                              bg="#1e1e1e", fg="#dcdcdc", insertbackground="#dcdcdc")
+        self.un_log.pack(side="left", fill="both", expand=True)
+        sv = ttk.Scrollbar(logframe, orient="vertical", command=self.un_log.yview)
+        sv.pack(side="right", fill="y")
+        self.un_log.config(yscrollcommand=sv.set)
+        for tag, color in (("ok", "#7ec870"), ("skip", "#c9a227"), ("fail", "#ff6b6b"),
+                           ("info", "#7fb4ff"), ("head", "#ffffff")):
+            self.un_log.tag_configure(tag, foreground=color)
+
+    def _unlog(self, text, tag="info"):
+        """向实时日志区追加一行（线程安全）。"""
+        def do():
+            try:
+                self.un_log.insert("end", text + "\n", tag)
+                self.un_log.see("end")
+            except Exception:
+                pass
+        self.root.after(0, do)
+
+    def _uninstall_scan_lines(self):
+        """调用卸载脚本的 scan 模式，严格过滤只保留已知前缀的行。"""
+        script = res_path("uninstall_vdd.ps1")
+        if not os.path.exists(script):
+            return ["ERR:找不到 uninstall_vdd.ps1"]
+        try:
+            r = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                 "-File", script, "-Mode", "scan"],
+                capture_output=True, text=True, timeout=40,
+                creationflags=CREATE_NO_WINDOW, encoding="utf-8", errors="replace")
+            valid = []
+            for l in (r.stdout or "").splitlines():
+                l = l.strip()
+                if l.startswith(("TASK:", "DRIVER:", "DEVICE:", "NONE")):
+                    valid.append(l)
+            return valid or ["NONE"]
+        except Exception as e:
+            return ["ERR:%s" % e]
+
+    def _scan_uninstall(self):
+        def work():
+            lines = self._uninstall_scan_lines()
+            def apply():
+                if lines and lines[0].startswith("ERR:"):
+                    self.un_scan_var.set("扫描失败：%s" % lines[0][4:])
+                    return
+                tasks = [l.split(":", 1)[1] for l in lines if l.startswith("TASK:")]
+                drivers = [l.split(":", 1)[1] for l in lines if l.startswith("DRIVER:")]
+                devices = [l.split(":", 1)[1].rsplit(":", 1)[0] for l in lines if l.startswith("DEVICE:")]
+                parts = []
+                parts.append("计划任务：%s" % (", ".join(tasks) if tasks else "未发现"))
+                parts.append("驱动：%s" % (", ".join(drivers) if drivers else "未发现"))
+                parts.append("虚拟屏设备：%s" % (", ".join(devices) if devices else "未发现"))
+                self.un_scan_var.set(" ｜ ".join(parts))
+                # 没检测到的项自动取消勾选，避免误操作
+                if not tasks: self.un_do_tasks.set(False)
+                if not devices: self.un_do_device.set(False)
+                if not drivers: self.un_do_driver.set(False)
+                self._unguard("un_scan")
+            self.root.after(0, apply)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _do_uninstall(self):
+        # 汇总本次勾选
+        picks = []
+        if self.un_do_tasks.get(): picks.append("计划任务（VDD_Enable / VDD_Disable）")
+        if self.un_do_device.get(): picks.append("虚拟屏设备")
+        if self.un_do_driver.get(): picks.append("MttVDD 系统驱动")
+        if self.un_do_files.get(): picks.append("本程序文件")
+        if not picks:
+            messagebox.showinfo("没有选择", "请至少勾选一项要清理的内容。", parent=self.root)
+            self._unguard("un_run")
+            return
+
+        detail = ("你勾选了以下项目，将永久删除，无法撤销：\n\n"
+                  + "\n".join("  • " + x for x in picks)
+                  + "\n\n执行时会弹出 UAC 授权窗口，请点“是”。\n确定继续吗？")
+        if not messagebox.askyesno("二次确认 · 执行卸载", detail, icon="warning", parent=self.root):
+            self._unguard("un_run")
+            return
+
+        # 清空日志与进度
+        self.un_log.delete("1.0", "end")
+        self.un_progress["value"] = 0
+        self.un_status.set("正在启动（请留意 UAC 弹窗并点“是”）…")
+        self._unlog("▶ 开始卸载向导", "head")
+        self._unlog("  UAC 授权窗口可能一闪而过，请在弹出时点“是”。", "info")
+
+        threading.Thread(target=self._exec_uninstall, daemon=True).start()
+
+    def _exec_uninstall(self):
+        import tempfile
+        script = res_path("uninstall_vdd.ps1")
+        log = os.path.join(tempfile.gettempdir(), "vdd_uninstall_%d.txt" % int(time.time() * 1000))
+        flags = {
+            "tasks": 1 if self.un_do_tasks.get() else 0,
+            "device": 1 if self.un_do_device.get() else 0,
+            "driver": 1 if self.un_do_driver.get() else 0,
+        }
+        do_files = self.un_do_files.get()
+        try:
+            subprocess.run(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                 "-File", script, "-Mode", "run", "-LogPath", log,
+                 "-DoTasks", str(flags["tasks"]),
+                 "-DoDevice", str(flags["device"]),
+                 "-DoDriver", str(flags["driver"])],
+                capture_output=True, text=True, timeout=90,
+                creationflags=CREATE_NO_WINDOW, encoding="utf-8", errors="replace")
+        except Exception as e:
+            self._unlog("启动卸载脚本异常：%s" % e, "fail")
+
+        LABEL = {
+            "task": "计划任务", "device": "虚拟屏设备", "vddfile": "驱动目录残留文件", "driver": "系统驱动",
+        }
+        seen = set()
+        done_ok, done_msg = False, ""
+        deadline = time.time() + 120
+        last_n = 0
+        while time.time() < deadline:
+            txt = ""
+            try:
+                if os.path.exists(log):
+                    txt = open(log, encoding="utf-8", errors="ignore").read()
+            except Exception:
+                pass
+            lines = txt.splitlines()
+            for line in lines[last_n:]:
+                if not line.strip():
+                    continue
+                p = line.split("|")
+                if p[0] == "RUN":
+                    self._unlog("✓ " + p[1] if len(p) > 1 else "✓ 已开始", "ok")
+                    self.un_progress["value"] = 10
+                elif p[0] == "STEP" and len(p) >= 4:
+                    state, detail = p[2], p[3]
+                    name = LABEL.get(p[1], p[1])
+                    tag = {"OK": "ok", "SKIP": "skip", "FAIL": "fail"}.get(state, "info")
+                    icon = {"OK": "✓", "SKIP": "○", "FAIL": "✗"}.get(state, "·")
+                    self._unlog("%s %s：%s %s" % (icon, name, detail,
+                                "（跳过）" if state == "SKIP" else ""), tag)
+                    self.un_progress["value"] = min(85, 15 + len(seen) * 12)
+                elif p[0] == "DONE" and len(p) >= 2:
+                    done_ok = (p[1] == "OK")
+                    done_msg = p[2] if len(p) > 2 else ""
+                    break
+            last_n = len(lines)
+            if done_msg:
+                break
+            time.sleep(0.4)
+
+        # 程序文件清理
+        file_note = ""
+        if do_files:
+            self.root.after(0, lambda: self.un_status.set("正在清理程序文件…"))
+            self._unlog("▶ 正在删除程序文件（按清单逐个删除）…", "info")
+            self._schedule_self_delete()
+            file_note = "程序文件将在程序退出后自动删除。"
+
+        def finish():
+            self.un_progress["value"] = 100
+            if done_ok:
+                self.un_status.set("卸载完成")
+                self._unlog("✓ " + (done_msg or "系统组件清理完成"), "ok")
+                self._unlog(("✓ " + file_note) if file_note else "✓ 全部完成", "ok")
+                messagebox.showinfo("卸载完成",
+                    ("系统组件已清理完毕。\n%s\n\n实时日志已在上方显示。" %
+                     (file_note or "（你未勾选程序文件清理，文件仍保留。）")), parent=self.root)
+                self._unguard("un_run")
+                if do_files:
+                    self.root.after(1500, self.root.destroy)
+            else:
+                self.un_status.set("卸载未完成")
+                self._unlog("✗ 卸载未完成：" + (done_msg or "可能取消授权或超时"), "fail")
+                messagebox.showerror("卸载未完成",
+                    ("未能完成系统组件清理。\n原因：%s\n\n可能你在 UAC 弹窗点了“否”，或安全软件拦截。\n"
+                     "上方日志显示了每一步的结果，可据此判断。") % (done_msg or "未知"), parent=self.root)
+                self._unguard("un_run")
+        self.root.after(0, finish)
+
+    def _schedule_self_delete(self):
+        """按文件清单逐个删除本程序文件，绝不递归清空 exe 所在文件夹。"""
+        import tempfile
+        d = app_dir()
+        known = [
+            "vdd_control_center.py", "vdd_monitor.py", "build.py",
+            "uninstall_vdd.ps1",
+            "vdd_admin.ps1", "elevate-helper.ps1", "vdd.ps1",
+            "disable-vdd-screen.ps1", "enable-vdd-screen.ps1",
+            "enable-uac-normal-desktop.ps1", "setup-vdd-tasks.ps1", "vdd-control.ps1",
+            "vdd-task-enable.bat", "vdd-task-disable.bat", "VDD控制台.bat",
+            "一键安装.bat", "一键打包.bat", "启动控制中心.bat", "打包控制中心.bat",
+            "README.md", "使用说明.md", "THIRD_PARTY_NOTICES.md", "LICENSE",
+            "虚拟屏驱动安装教程.html", ".gitignore", ".gitattributes",
+            "gui_debug.log", "vdd_task.log", "vdd_gui_admin_result.txt",
+            "tutorial_images", "drivers", "dist", "build", "移植包", "__pycache__",
+        ]
+        if getattr(sys, "frozen", False):
+            known.append(os.path.basename(sys.executable))
+        lines = ["$ErrorActionPreference = 'SilentlyContinue'",
+                 "Start-Sleep -Seconds 2",
+                 "$d = '%s'" % d.replace("'", "''")]
+        for name in known:
+            safe = name.replace("'", "''")
+            lines.append("Remove-Item -LiteralPath (Join-Path $d '%s') -Recurse -Force" % safe)
+        # 只尝试删除"空"目录；里面有其他文件就自动跳过，绝不误删用户数据
+        lines.append("Remove-Item -LiteralPath $d -Force")
+        tmp = os.path.join(tempfile.gettempdir(), "vdd_selfdel_%d.ps1" % int(time.time() * 1000))
+        try:
+            with open(tmp, "w", encoding="utf-8-sig") as f:
+                f.write("\n".join(lines))
+            subprocess.Popen(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                 "-WindowStyle", "Hidden", "-File", tmp],
+                creationflags=CREATE_NO_WINDOW)
+        except Exception:
+            pass
+
     # ---------- 状态 ----------
     def refresh_status(self):
-        st = parse_status()
-        self.status_var.set(status_text(st))
+        """后台刷新状态，不在主线程开 PowerShell。带防重复点击。"""
+        if "refresh" in self._busy:
+            return
+        self._busy.add("refresh")
+        self.status_var.set("正在刷新状态…")
+
+        def work():
+            st = system_snapshot()
+            self._snap = st
+            self.root.after(0, lambda: (
+                self.status_var.set(status_text(st)),
+                self._unguard("refresh")))
+        threading.Thread(target=work, daemon=True).start()
 
 
 def main():
+    if not acquire_single_instance():
+        # 已有实例：把它切到前台后安静退出，绝不再开一个进程
+        focus_existing_instance()
+        return
     root = tk.Tk()
     App(root)
     root.mainloop()
