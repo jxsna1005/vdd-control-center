@@ -1,0 +1,16 @@
+# Windows 批处理与 PowerShell 脚本强制使用 CRLF 换行
+# 避免 git 自动转换为 LF 导致中文 Windows 下执行异常
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Python、Markdown、HTML 等统一 LF，跨平台一致
+*.py text eol=lf
+*.md text eol=lf
+*.html text eol=lf
+*.txt text eol=lf
+
+# 二进制文件不做任何转换
+*.png binary
+*.jpg binary
+*.zip binary
+*.exe binary
