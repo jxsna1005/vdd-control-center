@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>虚拟屏（VDD）安装与使用说明</title>
+<style>
+  :root{
+    --bg:#f5f7fa; --card:#ffffff; --ink:#1f2733; --sub:#5b6775;
+    --line:#e2e8f0; --blue:#2563eb; --blue-l:#eff6ff; --blue-b:#bfdbfe;
+    --green:#059669; --green-l:#ecfdf5; --amber:#d97706; --amber-l:#fffbeb;
+    --red:#dc2626; --red-l:#fef2f2; --shadow:0 1px 3px rgba(16,24,40,.06),0 8px 24px rgba(16,24,40,.05);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif;
+    line-height:1.7;font-size:15px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:960px;margin:0 auto;padding:0 20px 70px}
+
+  .hero{background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 55%,#3b82f6 100%);
+    color:#fff;padding:46px 40px 38px;border-radius:0 0 26px 26px;box-shadow:var(--shadow)}
+  .hero .kicker{font-size:13px;letter-spacing:2px;opacity:.85;font-weight:600}
+  .hero h1{margin:10px 0 8px;font-size:32px;line-height:1.3;font-weight:800}
+  .hero p{margin:0;opacity:.92;font-size:15.5px;max-width:720px}
+  .badges{margin-top:22px;display:flex;flex-wrap:wrap;gap:10px}
+  .badge{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);
+    padding:6px 13px;border-radius:999px;font-size:13px}
+  .badge b{font-weight:700}
+
+  .toc{background:var(--card);border:1px solid var(--line);border-radius:16px;
+    padding:20px 26px;margin:24px 0 30px;box-shadow:var(--shadow)}
+  .toc h2{margin:0 0 10px;font-size:16px;color:var(--sub);font-weight:700}
+  .toc ol{margin:0;padding-left:22px;columns:2;column-gap:38px}
+  .toc li{margin:4px 0;break-inside:avoid}
+  .toc a{color:var(--blue);text-decoration:none}
+  .toc a:hover{text-decoration:underline}
+
+  section{background:var(--card);border:1px solid var(--line);border-radius:16px;
+    padding:26px 30px;margin:20px 0;box-shadow:var(--shadow)}
+  section>h2{margin:0 0 6px;font-size:22px;font-weight:800;display:flex;align-items:center;gap:12px}
+  .num{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
+    background:var(--blue);color:#fff;border-radius:10px;font-size:17px;flex:none}
+  .lead{color:var(--sub);margin:0 0 18px;font-size:14.5px}
+  h3{margin:24px 0 8px;font-size:17px;font-weight:700;
+    padding-left:12px;border-left:4px solid var(--blue)}
+  p{margin:9px 0}
+  ul,ol{margin:9px 0;padding-left:24px}
+  li{margin:6px 0}
+  code{background:#f1f5f9;border:1px solid var(--line);border-radius:6px;
+    padding:1px 6px;font-family:Consolas,Monaco,monospace;font-size:13px;color:#0f172a}
+  strong{font-weight:700;color:#0f172a}
+
+  .box{border-radius:10px;padding:13px 16px;margin:14px 0;font-size:14px;border-left:4px solid}
+  .box .t{font-weight:700;display:block;margin-bottom:3px}
+  .tip{background:var(--blue-l);border-color:var(--blue);color:#1e40af}
+  .ok{background:var(--green-l);border-color:var(--green);color:#065f46}
+  .warn{background:var(--amber-l);border-color:var(--amber);color:#92400e}
+  .danger{background:var(--red-l);border-color:var(--red);color:#991b1b}
+
+  .step{display:flex;gap:15px;padding:15px 0 11px}
+  .step .n{flex:none;width:29px;height:29px;border-radius:50%;background:var(--blue-l);
+    color:var(--blue);border:1.5px solid var(--blue-b);font-weight:800;
+    display:flex;align-items:center;justify-content:center;font-size:14px}
+  .step .body{flex:1}
+  .step .body>div:first-child{font-weight:700;margin-bottom:3px}
+  .sub{color:var(--sub);font-size:13.5px}
+
+  .shot{border:1px solid var(--line);background:#fff;padding:12px;margin:12px 0 20px}
+  .shot img{max-width:100%;border-radius:8px;border:1px solid var(--line);display:block;margin:0 auto}
+  .shot .cap{font-size:12.5px;color:#64748b;margin-top:8px;text-align:center}
+  .shot .cap code{font-size:11.5px}
+
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}
+  th,td{border:1px solid var(--line);padding:10px 12px;text-align:left;vertical-align:top}
+  th{background:#f8fafc;font-weight:700;color:#334155}
+  tr:nth-child(even) td{background:#fbfcfe}
+  .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700}
+  .p-g{background:var(--green-l);color:var(--green)}
+  .p-a{background:var(--amber-l);color:var(--amber)}
+  .p-r{background:var(--red-l);color:var(--red)}
+
+  details{border:1px solid var(--line);border-radius:10px;margin:9px 0;background:#fff;overflow:hidden}
+  details summary{cursor:pointer;padding:12px 15px;font-weight:700;background:#f8fafc;list-style:none}
+  details summary::-webkit-details-marker{display:none}
+  details summary::before{content:"＋";color:var(--blue);font-weight:800;font-size:17px;margin-right:8px}
+  details[open] summary::before{content:"－"}
+  details .ans{padding:12px 16px;border-top:1px solid var(--line);color:#334155;font-size:14px}
+
+  .kbd{display:inline-block;background:#fff;border:1px solid #cbd5e1;border-bottom-width:3px;
+    border-radius:6px;padding:1px 8px;font-size:13px;font-weight:600;color:#334155;margin:0 2px}
+  .foot{text-align:center;color:var(--sub);font-size:13px;margin-top:28px}
+  @media print{body{background:#fff}.hero{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    section{break-inside:avoid;box-shadow:none}.toc{display:none}}
+  @media(max-width:640px){.toc ol{columns:1}.hero h1{font-size:25px}
+    section{padding:18px 16px}.wrap{padding:0 12px 50px}}
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="kicker">VIRTUAL DISPLAY DRIVER</div>
+  <h1>虚拟屏（VDD）安装与使用说明</h1>
+  <p>面向 Windows 10 / 11 64 位系统，说明驱动安装、虚拟屏开关、分辨率设置与监视器操作。</p>
+  <div class="badges">
+    <span class="badge">适用：<b>Windows 10 / 11 64 位</b></span>
+    <span class="badge">推荐驱动：<b>24.12.24</b></span>
+    <span class="badge">实测环境：<b>Win10 Pro 22H2 · build 19045</b></span>
+  </div>
+</div>
+
+<div class="wrap">
+
+  <div class="box tip">
+    <span class="t">使用方式</span>
+    可将整个压缩包提供给 AI 工具，由其指导完成安装与配置；也可参照下方流程自行操作。复制到其它电脑时请复制整个文件夹，勿单独复制 exe。
+  </div>
+
+  <nav class="toc">
+    <h2>目录</h2>
+    <ol>
+      <li><a href="#s0">术语与前提</a></li>
+      <li><a href="#s1">系统版本与驱动选择</a></li>
+      <li><a href="#s2">驱动安装</a></li>
+      <li><a href="#s3">安装确认</a></li>
+      <li><a href="#s4">开启与关闭虚拟屏</a></li>
+      <li><a href="#s5">分辨率与刷新率</a></li>
+      <li><a href="#s6">监视器</a></li>
+      <li><a href="#s7">常见问题</a></li>
+      <li><a href="#s8">文件清单</a></li>
+    </ol>
+  </nav>
+
+  <section id="s0">
+    <h2><span class="num">0</span>术语与前提</h2>
+    <table>
+      <tr><th>术语</th><th>说明</th></tr>
+      <tr><td><b>虚拟屏 / VDD</b></td><td>基于 IddCx 的间接显示驱动，在系统中呈现为无物理面板的显示设备。</td></tr>
+      <tr><td><b>驱动</b></td><td>使系统识别虚拟屏的软件组件，版本须与系统 IddCx 级别匹配。</td></tr>
+      <tr><td><b>IddCx</b></td><td>Windows 间接显示驱动框架；不同 Windows 版本支持不同级别，决定可用驱动版本。</td></tr>
+      <tr><td><b>UAC</b></td><td>用户账户控制，系统级更改需确认的权限提示。</td></tr>
+      <tr><td><b>设备管理器</b></td><td>Windows 硬件管理组件，用于查看、启用与禁用设备。</td></tr>
+      <tr><td><b>INF</b></td><td>驱动安装信息文件，本方案中为 <code>MttVDD.inf</code>。</td></tr>
+    </table>
+    <div class="box tip">
+      <span class="t">说明</span>
+      多数操作可由「VDD 控制中心」完成；仅 24.12.24 驱动需在设备管理器手动添加一次。
+    </div>
+  </section>
+
+  <section id="s1">
+    <h2><span class="num">1</span>系统版本与驱动选择</h2>
+    <p class="lead">驱动版本与系统 IddCx 级别不匹配将导致设备无法加载（黄色感叹号或离线）。先确认系统版本。</p>
+
+    <h3>1.1 查看系统版本</h3>
+    <div class="step"><div class="n">1</div><div class="body">
+      <div>按 <span class="kbd">Win</span> + <span class="kbd">R</span>，输入 <code>winver</code>，回车。</div>
+    </div></div>
+    <div class="step"><div class="n">2</div><div class="body">
+      <div>记录版本号与操作系统版本（build 数字）。</div>
+      <div class="sub">本机示例：版本 22H2，build 19045。</div>
+    </div></div>
+    <div class="shot">
+      <img src="tutorial_images/01.png" alt="winver 窗口">
+      <div class="cap">图 ①：winver 版本窗口</div>
+    </div>
+
+    <h3>1.2 驱动版本选择</h3>
+    <table>
+      <tr><th>系统</th><th>build</th><th>驱动版本</th><th>说明</th></tr>
+      <tr><td>Windows 10 各版本</td><td>19045 等</td><td><span class="pill p-g">24.12.24</span></td><td>推荐，兼容性最好</td></tr>
+      <tr><td>Win11 21H2 / 22H2 / 23H2</td><td>22000 / 22621 / 22631</td><td><span class="pill p-g">24.12.24</span></td><td>同上</td></tr>
+      <tr><td>Win11 24H2</td><td>26100 及以上</td><td><span class="pill p-a">26.12.3</span></td><td>支持 HDR / D3D12</td></tr>
+      <tr><td>任何系统</td><td>—</td><td><span class="pill p-r">25.5.2</span></td><td>不推荐，部分 Win10 环境配置阶段崩溃</td></tr>
+    </table>
+    <div class="box warn">
+      <span class="t">版本匹配要求</span>
+      无法确定时选择 24.12.24。将 26.12.3 安装到旧系统会导致设备黄色感叹号。
+    </div>
+    <div class="shot">
+      <img src="tutorial_images/02.png" alt="控制中心推荐版本">
+      <div class="cap">图 ②：控制中心读取 build 并给出推荐版本</div>
+    </div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="num">2</span>驱动安装</h2>
+    <p class="lead">路线 A 通过控制中心完成；装完未出现屏幕时，按路线 B 手动添加。</p>
+
+    <h3>路线 A：控制中心安装</h3>
+    <div class="step"><div class="n">1</div><div class="body"><div>双击 <code>启动控制中心.bat</code>，进入「① 驱动管理」。</div></div></div>
+    <div class="step"><div class="n">2</div><div class="body"><div>选中推荐版本，点「↓ 下载驱动到项目目录」。</div></div></div>
+    <div class="step"><div class="n">3</div><div class="body"><div>点「⚙ 安装所选驱动」，确认 UAC。</div></div></div>
+    <div class="step"><div class="n">4</div><div class="body"><div>安装包版本自动建屏；压缩包版本（24.12.24）继续路线 B。</div></div></div>
+    <div class="shot">
+      <img src="tutorial_images/03.png" alt="驱动版本选择">
+      <div class="cap">图 ③：选择驱动版本并安装</div>
+    </div>
+
+    <h3>路线 B：设备管理器手动添加（24.12.24）</h3>
+    <p>24.12.24 无一键安装包，需手动指定驱动建立设备节点。</p>
+
+    <div class="step"><div class="n">1</div><div class="body"><div>打开设备管理器。</div>
+      <div class="sub">右键「开始」→「设备管理器」，或 <span class="kbd">Win</span>+<span class="kbd">X</span> 后选择。</div></div></div>
+    <div class="shot"><img src="tutorial_images/04.png" alt="设备管理器"><div class="cap">图 ④：设备管理器</div></div>
+
+    <div class="step"><div class="n">2</div><div class="body"><div>菜单栏「操作」→「添加过时硬件」。</div>
+      <div class="sub">菜单栏未显示时按 <span class="kbd">Alt</span>。</div></div></div>
+    <div class="shot"><img src="tutorial_images/05.png" alt="添加过时硬件"><div class="cap">图 ⑤：操作 → 添加过时硬件</div></div>
+
+    <div class="step"><div class="n">3</div><div class="body"><div>选择「安装我手动从列表选择的硬件（高级）」，下一步。</div></div></div>
+    <div class="shot"><img src="tutorial_images/06.png" alt="手动选择"><div class="cap">图 ⑥：手动从列表选择</div></div>
+
+    <div class="step"><div class="n">4</div><div class="body"><div>硬件类型选择「显示适配器」，下一步。</div></div></div>
+    <div class="shot"><img src="tutorial_images/07.png" alt="显示适配器"><div class="cap">图 ⑦：显示适配器</div></div>
+
+    <div class="step"><div class="n">5</div><div class="body"><div>点右下角「从磁盘安装(H)…」。</div></div></div>
+    <div class="shot"><img src="tutorial_images/08.png" alt="从磁盘安装"><div class="cap">图 ⑧：从磁盘安装</div></div>
+
+    <div class="step"><div class="n">6</div><div class="body"><div>浏览至 <code>driver\MttVDD.inf</code>，选中后「打开」。</div></div></div>
+    <div class="shot"><img src="tutorial_images/09.png" alt="选择 INF"><div class="cap">图 ⑨：选择 MttVDD.inf</div></div>
+
+    <div class="step"><div class="n">7</div><div class="body"><div>型号列表选中「Virtual Display Driver」，下一步至完成。</div></div></div>
+    <div class="shot"><img src="tutorial_images/10.png" alt="选择设备"><div class="cap">图 ⑩：选择 Virtual Display Driver</div></div>
+
+    <div class="step"><div class="n">8</div><div class="body"><div>出现签名提示时选「仍然安装」。</div>
+      <div class="sub">开源驱动无微软签名证书，属正常提示。</div></div></div>
+
+    <div class="step"><div class="n">9</div><div class="body"><div>「显示适配器」下出现「Virtual Display Driver」。</div></div></div>
+    <div class="shot"><img src="tutorial_images/12.png" alt="设备管理器结果"><div class="cap">图 ⑫：设备管理器中的虚拟显示适配器</div></div>
+
+    <div class="box danger">
+      <span class="t">异常处理</span>
+      设备出现黄色感叹号或提示驱动离线时，回第 1 步确认 build，改用 24.12.24。
+    </div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>安装确认</h2>
+    <div class="step"><div class="n">✓</div><div class="body"><div>设备管理器中设备无黄色感叹号，属性显示「这个设备运转正常」。</div></div></div>
+    <div class="step"><div class="n">✓</div><div class="body"><div>设置 → 系统 → 屏幕显示两块屏幕。</div></div></div>
+    <div class="step"><div class="n">✓</div><div class="body"><div>「② 虚拟屏控制」显示设备 OK、驱动版本已识别。</div></div></div>
+    <div class="box tip">
+      <span class="t">验证方式</span>
+      远程环境下 <span class="kbd">Win</span>+<span class="kbd">P</span> 会被拦截，不能作为判断依据；以「设置 → 屏幕」是否出现第二块屏为准。
+    </div>
+    <div class="shot"><img src="tutorial_images/13.png" alt="两块屏幕"><div class="cap">图 ⑬：系统设置中的两块屏幕</div></div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="num">4</span>开启与关闭虚拟屏</h2>
+    <p class="lead">驱动安装后保持不变；虚拟屏可按需启用或禁用。</p>
+
+    <h3>控制中心</h3>
+    <div class="step"><div class="n">1</div><div class="body"><div>进入「② 虚拟屏控制」。</div></div></div>
+    <div class="step"><div class="n">2</div><div class="body"><div>点「▶ 开启虚拟屏」或「■ 关闭虚拟屏」，确认 UAC。</div></div></div>
+
+    <h3>独立脚本</h3>
+    <p>右键「使用 PowerShell 运行」：<code>enable-vdd-screen.ps1</code> 开启，<code>disable-vdd-screen.ps1</code> 关闭。</p>
+
+    <div class="box warn">
+      <span class="t">提示</span>
+      虚拟屏不使用时将其关闭。持续启用会使远程、投屏等场景多出一块活动屏幕。
+    </div>
+    <div class="shot"><img src="tutorial_images/14.png" alt="虚拟屏控制"><div class="cap">图 ⑭：虚拟屏控制页</div></div>
+  </section>
+
+  <section id="s5">
+    <h2><span class="num">5</span>分辨率与刷新率</h2>
+    <div class="step"><div class="n">1</div><div class="body"><div>在「② 虚拟屏控制」选择分辨率与刷新率。</div></div></div>
+    <div class="step"><div class="n">2</div><div class="body"><div>点「应用分辨率」。</div></div></div>
+    <div class="box tip">
+      <span class="t">未生效时</span>
+      到「设置 → 系统 → 屏幕 → 选中 2 → 显示分辨率」手动选择同一分辨率。
+    </div>
+  </section>
+
+  <section id="s6">
+    <h2><span class="num">6</span>监视器</h2>
+    <p class="lead">虚拟屏无物理面板，通过监视器窗口查看与操作。</p>
+    <div class="step"><div class="n">1</div><div class="body"><div>进入「③ 监视器」，点「打开监视器窗口」。窗口自动识别虚拟屏并开始预览。</div></div></div>
+    <div class="step"><div class="n">2</div><div class="body"><div>画面内显示模拟光标，随窗口内鼠标移动。</div></div></div>
+    <div class="step"><div class="n">3</div><div class="body"><div>左键或右键点击转发至虚拟屏对应位置。</div></div></div>
+    <div class="step"><div class="n">4</div><div class="body"><div>顶部按钮用于缩放（＋/－/适应窗口/100%）与窗口控制（最小化/最大化/全屏/置顶/截图）。<span class="kbd">Esc</span> 退出全屏。</div></div></div>
+    <div class="box warn">
+      <span class="t">画面为黑时</span>
+      确认虚拟屏已开启；点「停止」后「开始」重建预览。
+    </div>
+    <div class="shot"><img src="tutorial_images/15.png" alt="监视器窗口"><div class="cap">图 ⑮：监视器窗口显示虚拟屏</div></div>
+  </section>
+
+  <section id="s7">
+    <h2><span class="num">7</span>常见问题</h2>
+    <details><summary>设备管理器显示黄色感叹号或驱动离线</summary>
+      <div class="ans">驱动版本与系统不匹配。用 <code>winver</code> 确认 build，改用 24.12.24。</div></details>
+    <details><summary>驱动已装，系统未出现第二块屏</summary>
+      <div class="ans">24.12.24 需补做路线 B（添加旧硬件）；设备被禁用时在设备管理器启用，或运行 <code>enable-vdd-screen.ps1</code>。</div></details>
+    <details><summary>按 Win+P 无反应</summary>
+      <div class="ans">远程软件会拦截该快捷键，属正常。以「设置 → 系统 → 屏幕」是否出现两块屏为准。</div></details>
+    <details><summary>点开关按钮无反应</summary>
+      <div class="ans">确认通过 <code>启动控制中心.bat</code> 启动；检查该 bat 是否为 ANSI 编码（UTF-8 中文注释会导致启动失败）。</div></details>
+    <details><summary>监视器画面全黑</summary>
+      <div class="ans">确认虚拟屏已开启；点「停止」后「开始」；受保护内容（部分视频、游戏）在基础捕获模式下为黑屏，属正常限制。</div></details>
+    <details><summary>系统存在多块虚拟屏</summary>
+      <div class="ans">UU 远程会安装 <code>GameViewer Virtual Display Adapter</code>。控制中心仅操作 MikeTheTech 的 <code>Virtual Display Driver</code>；监视器列表中标注「← 虚拟屏」的为当前驱动。</div></details>
+    <details><summary>提示无法验证驱动程序发布者</summary>
+      <div class="ans">开源驱动无代码签名证书，属正常提示，选「仍然安装」。</div></details>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">8</span>文件清单</h2>
+    <table>
+      <tr><th>文件</th><th>用途</th></tr>
+      <tr><td><code>启动控制中心.bat</code></td><td>启动入口</td></tr>
+      <tr><td><code>dist\VDD控制中心.exe</code></td><td>打包后的独立程序</td></tr>
+      <tr><td><code>driver\MttVDD.inf</code></td><td>路线 B 手动添加时使用</td></tr>
+      <tr><td><code>enable-vdd-screen.ps1</code> / <code>disable-vdd-screen.ps1</code></td><td>开启 / 关闭虚拟屏</td></tr>
+      <tr><td><code>setup-vdd-tasks.ps1</code> / <code>vdd-task-*.bat</code></td><td>配置计划任务，实现免 UAC 开关</td></tr>
+      <tr><td><code>虚拟屏驱动安装教程.html</code></td><td>本文档</td></tr>
+    </table>
+    <h3>常用命令（Win+R）</h3>
+    <table>
+      <tr><th>命令</th><th>用途</th></tr>
+      <tr><td><code>winver</code></td><td>查看系统版本与 build</td></tr>
+      <tr><td><code>devmgmt.msc</code></td><td>打开设备管理器</td></tr>
+    </table>
+    <div class="box ok">
+      <span class="t">要点</span>
+      安装失败或出现感叹号：确认 build 并改用 24.12.24；已装驱动但无屏幕：执行路线 B。
+    </div>
+  </section>
+
+  <div class="foot">
+    基于实测环境编写（Win10 Pro 22H2 · build 19045 · 64 位）。
+  </div>
+
+</div>
+</body>
+</html>

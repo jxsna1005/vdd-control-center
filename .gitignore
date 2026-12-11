@@ -1,0 +1,42 @@
+# ===== 构建产物（体积大、可再生成）=====
+build/
+dist/
+*.spec
+*.pyz
+*.pkg
+
+# 打包好的可执行文件与安装包（体积大、平台相关，不入库）
+*.exe
+*.msi
+*.zip
+*.7z
+*.msix
+
+# 第三方驱动二进制与本地驱动目录（不随仓库分发，运行时从上游官方 Releases 下载）
+driver/
+drivers/
+移植包/
+legacy/
+*.dll
+*.inf
+*.cat
+
+# ===== Python 缓存 =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# ===== 日志、备份与本机配置（可能含本机路径与用户信息）=====
+*.log
+logs/
+backups/
+vdd_settings.xml
+
+# ===== 编辑器与系统文件 =====
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
