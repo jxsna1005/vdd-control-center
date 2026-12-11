@@ -39,14 +39,14 @@
 
 ## 我最少需要下载什么？
 
-先说清楚一件事：**本仓库只有源码和文档，没有可直接运行的 exe，也不含虚拟显示驱动。** 想要"开箱即用"，你有两条路；无论哪条，底层驱动都由控制中心的「驱动管理」自动从上游官方下载，你不需要自己找驱动包。
+先说清楚一件事：**仓库里是源码和文档；想开箱即用，直接到 [Releases](https://github.com/jxsna1005/vdd-control-center/releases) 下载现成的 exe（[v1.0.0 直达](https://github.com/jxsna1005/vdd-control-center/releases/download/v1.0.0/VDD-Control-Center.exe)，约 75 MB）即可，双击运行、无需装 Python。** 底层虚拟显示驱动由控制中心的「驱动管理」按系统版本自动从上游官方下载，你不需要自己找驱动包。
 
 | 你想怎么用 | 需要从 GitHub 下载 | 需要自己准备 | 程序会帮你自动搞定 |
 |---|---|---|---|
 | **路线 A：从源码运行**（不用打包） | 整个仓库（Code → Download ZIP） | Python 3.9+（安装时勾选 Add Python to PATH） | 依赖安装、驱动下载安装、虚拟屏开关、分辨率切换 |
-| **路线 B：用独立的 exe** | 打包好的 `VDD控制中心.exe`（见 Releases 或自行打包） | 下载现成 exe 则无需装任何东西；自行打包需先装 Python + 依赖 | 同上 |
+| **路线 B：用独立的 exe**（推荐） | [现成的 exe](https://github.com/jxsna1005/vdd-control-center/releases/download/v1.0.0/VDD-Control-Center.exe)（v1.0.0，约 75 MB） | 下载现成 exe 则无需装任何东西；自行打包需先装 Python + 依赖 | 同上 |
 
-> 常问：为什么仓库里找不到 exe？因为本项目以源码形式发布，`.exe` 与驱动二进制不入库（体积大、且驱动有官方签名）。想走路线 B，优先到仓库 Releases 页下载现成 exe；若要自己用 `打包控制中心.bat` 生成，须先按路线 A 装好 Python 并运行 `一键安装.bat` 安装依赖。
+> 常问：为什么仓库里找不到 exe？因为本项目以源码形式发布，`.exe` 与驱动二进制不入库（体积大、且驱动有官方签名）。想走路线 B，直接到 [Releases 页](https://github.com/jxsna1005/vdd-control-center/releases) 或点[这里](https://github.com/jxsna1005/vdd-control-center/releases/download/v1.0.0/VDD-Control-Center.exe)下载现成 exe；若要自己用 `打包控制中心.bat` 生成，须先按路线 A 装好 Python 并运行 `一键安装.bat` 安装依赖。
 
 **驱动那一层**：两条路线最终都要装虚拟显示驱动才能建虚拟屏。控制中心会自动匹配版本并从上游下载，你只需点几下、处理 UAC 弹窗。版本差异属正常现象——例如 24.12.24 装完后需在「设备管理器 → 添加旧硬件 → 从磁盘安装 → 选 MttVDD.inf」手动添加一次设备，界面里会提示；新版本则不需要这一步。
 
@@ -64,7 +64,7 @@
 
 ### 路线 B：用打包好的 exe
 
-1. 到仓库 **Releases** 页下载 `VDD控制中心.exe`；若没有现成包，可自己打包——但需先装 Python 3.9+ 并运行 `一键安装.bat`，再双击 `打包控制中心.bat` 生成（约 1~3 分钟）。
+1. 到 [Releases 页](https://github.com/jxsna1005/vdd-control-center/releases) 下载 [`VDD-Control-Center.exe`](https://github.com/jxsna1005/vdd-control-center/releases/download/v1.0.0/VDD-Control-Center.exe)（v1.0.0，约 75 MB）；若想自己打包，需先装 Python 3.9+ 并运行 `一键安装.bat`，再双击 `打包控制中心.bat` 生成（约 1~3 分钟）。
 2. 双击 exe。首次运行 Windows 会提示“未知发布者”，选「更多信息」→「仍要运行」——这是未购买代码签名证书的开源软件常见提示。下载现成 exe 的话，对方无需装 Python。
 3. 之后的操作与路线 A 第 5 步相同：驱动管理 → 虚拟屏控制 → 监视器。
 
